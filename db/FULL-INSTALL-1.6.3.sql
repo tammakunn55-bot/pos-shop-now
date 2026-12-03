@@ -551,26 +551,6 @@ begin
   if u.id is null or not can_do('STOCK_ADJ') then raise exception 'ไม่มีสิทธิ์สั่งซื้อ'; end if;
   select * into pk from parties where id = p_supplier;
   if pk.id is null or pk.kind <> 'SUPPLIER' then raise exception 'ต้องเลือกผู้จำหน่าย'; end if;
-  if p_type = 'VOID' then
-    select * into ref from docs where id = p_ref_doc for update;
-    if ref.id is null or ref.doc_type not in ('SALE','RECEIVE','RETURN') or ref.voided then
-      raise exception 'เอกสารต้นทางเปลี่ยนแปลงหรือถูกกลับรายการแล้ว';
-    end if;
-    if exists (select 1 from payments where doc_id = ref.id and method <> 'CREDIT_NOTE')
-       or exists (select 1 from payments where batch_id = 'RET:' || ref.id) then
-      raise exception 'เอกสารนี้มีการชำระหนี้/หักหนี้แล้ว กลับรายการไม่ได้';
-    end if;
-    p_lines := (select coalesce(jsonb_agg(jsonb_build_object('sku_id', sku_id, 'unit_id', unit_id, 'qty', qty,
-                  'price', unit_price, 'po_line_id', po_line_id)), '[]'::jsonb) from doc_lines where doc_id = ref.id);
-  end if;
-
-  if p_type = 'RETURN' then
-    select * into ref from docs where id = p_ref_doc for update;
-    if ref.id is null or ref.doc_type <> 'SALE' or ref.voided or ref.party_id is distinct from p_party then
-      raise exception 'ใบขายต้นทางเปลี่ยนแปลงหรือไม่ถูกต้อง กรุณาลองใหม่';
-    end if;
-  end if;
-
   if p_lines is null or jsonb_typeof(p_lines) is distinct from 'array' then raise exception 'รูปแบบรายการสินค้าไม่ถูกต้อง'; end if;
   if jsonb_array_length(p_lines) = 0 then raise exception 'ไม่มีรายการสินค้า'; end if;
   insert into purchase_orders(client_id, supplier_id, note, expected_date, created_by)
