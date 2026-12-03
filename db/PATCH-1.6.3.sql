@@ -258,6 +258,10 @@ revoke all on function public.settle_party(text, uuid, numeric, text, text) from
 grant execute on function public.settle_party(text, uuid, numeric, text, text) to authenticated;
 revoke all on function public._check_delete_pin(text) from public, anon, authenticated;
 
-update public.settings set value = '"1.2.4"'::jsonb where key = 'schema_version';
+-- Ensure the version row exists. UPDATE alone silently affects zero rows on
+-- databases where schema_version is missing, leaving the app incompatible.
+insert into public.settings(key, value)
+values ('schema_version', '"1.2.4"'::jsonb)
+on conflict (key) do update set value = excluded.value;
 notify pgrst, 'reload schema';
 commit;
