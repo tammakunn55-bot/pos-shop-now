@@ -9,6 +9,7 @@ const { $, r2, nf, fmt, esc, uid, ls, clearLocal, isUrl, imgBase, th } = POSRunt
 const ShopContext = POSShopContext.create({ POSApi });
 // sync-queue.js exports a factory only; app code needs the instance bound to this database's local storage.
 const POSSyncQueue = window.POSSyncQueue.create(ls);
+const Sound = window.POSSound.create({ $, storage: ls });
 const POSOfflineCatalog = window.POSOfflineCatalog.create({ namespace: NS });
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.k); toast.k = setTimeout(() => t.style.display = "none", 3800); };
 const banner = (h, c) => {
@@ -196,18 +197,25 @@ async function refreshSharedData(reason = "focus", force = false) {
 }
 
 // ===== หน้าขาย =====
-let hits = [], GV = false, GROUPS = [], HG = [], GX = new Set(), QTY = 1, QW = [], sel = 0, lim = 60, cart = [], method = "CASH", last = ls.get("last", null), busy = false, tab = "sale", saleSearchTimer = null;
+let hits = [], GV = false, GROUPS = [], HG = [], GX = new Set(), QTY = 1, QW = [], sel = 0, lim = Number(ls.get("saleLimit", 60)) || 60, cart = [], method = "CASH", last = ls.get("last", null), busy = false, tab = "sale", saleSearchTimer = null;
 const custId = () => PL.get($("#cust").value.trim()) || null;
 function sSearch() {
   const q = POSProductSearch.parseQuery($("#q").value); QTY = q.qty; QW = q.words;
-  const sc = $("#scat").value, pool = !sc ? SK : SK.filter(s => sc === "__none__" ? !(PC.get(s.g) || { size: 0 }).size : (PC.get(s.g) || new Set()).has(sc));
-  const ranked = q.words.length ? POSProductSearch.search(pool, q.words) : pool;
+  const sc = $("#scat").value, stockMode = $("#sale-stock")?.value || "all", sortMode = $("#sale-sort")?.value || "relevance";
+  const pool = (!sc ? SK : SK.filter(s => sc === "__none__" ? !(PC.get(s.g) || { size: 0 }).size : (PC.get(s.g) || new Set()).has(sc)))
+    .filter(s => stockMode === "available" ? s.stock > 0 : stockMode === "low" ? s.stock > 0 && s.min > 0 && s.stock <= s.min : stockMode === "out" ? s.stock <= 0 : true);
+  let ranked = q.words.length ? POSProductSearch.search(pool, q.words) : [...pool];
+  if (sortMode === "name") ranked.sort((a,b) => POSProductSearch.compare(a,b));
+  else if (sortMode === "price-asc") ranked.sort((a,b) => (a.units[0]?.p || 0) - (b.units[0]?.p || 0));
+  else if (sortMode === "price-desc") ranked.sort((a,b) => (b.units[0]?.p || 0) - (a.units[0]?.p || 0));
+  else if (sortMode === "stock-desc") ranked.sort((a,b) => b.stock - a.stock);
+  lim = Number($("#sale-limit")?.value || ls.get("saleLimit", 60)) || 60;
   if (GV) {   // grouped cards: keyboard order = visual order; start on the best-ranked size so Enter adds it
     GROUPS = POSProductSearch.groupHits(ranked); GX = new Set(); HG = [];
     hits = GROUPS.flatMap(g => g.items); GROUPS.forEach((g, gi) => g.items.forEach(() => HG.push(gi)));
-    sel = Math.max(0, hits.indexOf(ranked[0])); lim = 40;
-  } else { hits = ranked; sel = 0; lim = 60; }
-  $("#cnt").textContent = (q.words.length ? `พบ ${hits.length}/${pool.length}` : `ทั้งหมด ${pool.length}`) + (QTY !== 1 ? ` · จำนวน ×${nf(QTY)}` : "");
+    sel = Math.max(0, hits.indexOf(ranked[0]));
+  } else { hits = ranked; sel = 0; }
+  $("#cnt").textContent = (q.words.length ? `พบ ${hits.length}/${pool.length}` : `ทั้งหมด ${hits.length} รายการ`) + (QTY !== 1 ? ` · จำนวน ×${nf(QTY)}` : "");
   renderQuick(!q.words.length); sRes();
 }
 const CHIP_MAX = 24;
@@ -351,6 +359,7 @@ async function flush() {
         if (/JWT|expired|not authenticated|PGRST30\d/i.test(m) || /^PGRST30\d$/.test(error.code || "")) { msg("เซสชันหมดอายุ ออกจากระบบแล้วเข้าใหม่ (บิลยังอยู่ในเครื่อง ไม่หาย)", 1); break; }
         if (!error.code && /fetch|network|Failed/i.test(m)) break;
         POSSyncQueue.reject(d, m);
+        Sound.error();
         msg("เซิร์ฟเวอร์ปฏิเสธบิล: " + m + " (เก็บข้อมูลไว้ให้ส่งซ้ำได้)", 1);
         await load();
         continue;
@@ -358,6 +367,7 @@ async function flush() {
       POSSyncQueue.ack(d.cid);
       ls.set("deviceLastUpload", Date.now());
       committed = true;
+      Sound.success();
       if (last && last.cid === d.cid) { last.no = data.doc_no; ls.set("last", last); }
     }
   } finally {
@@ -399,7 +409,7 @@ $("#q").addEventListener("input", () => {
 $("#q").addEventListener("keydown", e => {
   if (saleSearchTimer) { clearTimeout(saleSearchTimer); saleSearchTimer = null; sSearch(); }
   const reveal = () => {   // make sure the selected size is rendered, then scroll it into view
-    if (GV) { const gi = HG[sel], g = GROUPS[gi]; if (gi >= lim) lim = gi + 20; if (g && g.items.length > CHIP_MAX) GX.add(g.id); } else if (sel >= lim) lim += 60;
+    if (GV) { const gi = HG[sel], g = GROUPS[gi]; if (gi >= lim) lim = gi + Number($("#sale-limit").value || 60); if (g && g.items.length > CHIP_MAX) GX.add(g.id); } else if (sel >= lim) lim += Number($("#sale-limit").value || 60);
     sRes(); const on = $("#res .on"); if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest" });
   };
   if (e.key === "ArrowDown") { sel = Math.min(sel + 1, hits.length - 1); reveal(); e.preventDefault(); }
@@ -413,7 +423,7 @@ $("#res").addEventListener("click", e => {
   const chip = e.target.closest("button[data-s]");
   if (chip) { const item = SKM.get(chip.dataset.s); if (item) add(item, undefined, QTY); return; }
   const expand = e.target.closest("button[data-x]"); if (expand) { GX.add(expand.dataset.x); sRes(); return; }
-  if (e.target.closest("li[data-more]")) { lim += GV ? 40 : 60; sRes(); return; }
+  if (e.target.closest("li[data-more]")) { lim += Number($("#sale-limit").value || 60); sRes(); return; }
   const li = e.target.closest("li[data-i]"); if (li) add(hits[+li.dataset.i], undefined, QTY);
 });
 $("#quick").addEventListener("click", e => { const b = e.target.closest("button[data-q]"); const item = b && SKM.get(b.dataset.q); if (item) add(item); });
@@ -442,6 +452,9 @@ const setView = v => {
   sSearch();
 };
 $("#scat").onchange = () => { if (saleSearchTimer) { clearTimeout(saleSearchTimer); saleSearchTimer = null; } ls.set("scat", $("#scat").value); sSearch(); };
+["sale-stock", "sale-sort"].forEach(id => $("#" + id).addEventListener("change", sSearch));
+$("#sale-limit").value = String(lim);
+$("#sale-limit").addEventListener("change", () => { lim = Number($("#sale-limit").value) || 60; ls.set("saleLimit", lim); sRes(); });
 $("#vk").onclick = () => setView("group"); $("#vg").onclick = () => setView("grid"); $("#vl").onclick = () => setView("list");
 
 // ===== หน้าสินค้า =====
@@ -1313,6 +1326,7 @@ const SettingsAudit = POSSettingsAudit.create({
   getConfig: () => ({ url: POSClientInstance.url, key: POSClientInstance.key })
 });
 SettingsAudit.init();
+Sound.init();
 const ShopSettings = POSShopSettings.create({
   $, POSApi, toast,
   getUser: () => ME, getShop: () => SHOP, getVatRate: () => VAT,

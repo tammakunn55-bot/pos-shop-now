@@ -32,3 +32,12 @@ For a new installation, use `db/FULL-INSTALL-1.6.3.sql` instead of the patch. Re
 - The existing delete PIN uses salted SHA-256. The attempt counter is now serialized, but replacing the PIN hash with a slow password hash (Argon2id/bcrypt/PBKDF2) requires a coordinated format migration and should be a separate security migration after confirming the available PostgreSQL extension/functions.
 - The current business backup intentionally does not export Supabase Auth identities, RLS policies, secrets, or Storage object bytes. Those require a separate operator-controlled disaster-recovery procedure; do not treat the business JSON backup as a full Supabase project backup.
 - LocalStorage has no atomic transaction across the pending and failed queue keys. Retry remains server-idempotent by client ID; an interrupted move can leave a duplicate local copy, but should not create a duplicate server document.
+
+## SMART-POS 1.6.4 – Read-only health checks and sound feedback
+
+- Database health check now inspects table accessibility/counts, schema version, active OWNER availability, recent document arithmetic, paid-amount bounds, and stock ledger differences.
+- Removed the old live-document test flow from the health-check button. Health checks no longer create a sale or reversal document and do not mutate stock or financial records.
+- Added optional local sound cues for successful server acknowledgement and rejected bill sync, with an enable/disable control and test sound.
+- Improved mobile settings layout and touch target sizing.
+- No database migration is required. Existing VAT, discount, rounding, payment, and stock calculation rules are intentionally unchanged.
+- The financial audit currently checks up to the 5,000 most recent documents through the Data API; it is not a full accounting reconciliation or database backup.

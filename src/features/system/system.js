@@ -26,53 +26,57 @@
       const list = $("#ul");
       list.innerHTML = "";
       const add = (kind, title, detail) => list.insertAdjacentHTML("beforeend", resultRow(kind, title, detail));
-      for (const table of ["products", "skus", "units", "categories", "parties", "docs", "stock_moves"]) {
+      const tables = ["products", "skus", "units", "categories", "parties", "docs", "doc_lines", "payments", "stock_moves"];
+      for (const table of tables) {
         const { count, error } = await POSApi.from(table).select("*", { count: "exact", head: true });
         if (error) add("no", `ตาราง ${table}`, error.message);
         else add("ok", `ตาราง ${table}: ${count} แถว`);
       }
-      const { data: mismatches, error } = await POSApi.from("stock_check").select("code,stock,ledger").limit(5);
-      if (error) add("no", "stock_check", error.message);
-      else add(mismatches.length ? "no" : "ok", mismatches.length ? "สต็อกไม่ตรงสมุดบัญชี" : "สต็อกตรงกับสมุดบัญชีทุกรายการ", mismatches.length ? JSON.stringify(mismatches) : "");
+
+      // Read-only checks only: never create test sales, reverse documents, or mutate stock.
+      const { data: settings, error: settingsError } = await POSApi.from("settings").select("key,value").eq("key", "schema_version").maybeSingle();
+      if (settingsError) add("no", "อ่าน schema_version", settingsError.message);
+      else {
+        const version = settings?.value;
+        add(version ? "ok" : "no", "schema_version", version ? `พบ ${String(version).replace(/^"|"$/g, "")}` : "ไม่พบค่าเวอร์ชันที่อ่านได้");
+      }
+
+      const { data: users, error: userError } = await POSApi.from("app_users").select("id,role,active").limit(5000);
+      if (userError) add("no", "ตรวจบัญชีผู้ใช้", userError.message);
+      else {
+        const owners = users.filter(x => x.role === "OWNER" && x.active === true).length;
+        add(owners ? "ok" : "no", `บัญชีผู้ใช้ ${users.length} ราย · OWNER ที่ใช้งาน ${owners} ราย`, owners ? "พบเจ้าของร้านที่ใช้งานได้" : "ยังไม่มี OWNER ที่ active — ต้องตรวจบัญชีและสิทธิ์ก่อนใช้งาน");
+      }
+
+      const { data: docs, error: docsError } = await POSApi.from("docs").select("id,doc_no,doc_type,subtotal,discount,tax,total,paid,voided").order("created_at", { ascending: false }).limit(5000);
+      if (docsError) add("no", "ตรวจยอดเอกสาร", docsError.message);
+      else {
+        const badMath = docs.filter(d => {
+          const sub = Number(d.subtotal), disc = Number(d.discount), tax = Number(d.tax), total = Number(d.total);
+          return ![sub, disc, tax, total].every(Number.isFinite) || Math.abs(total - (sub - disc + tax)) > 0.011 || disc < 0 || disc > sub + 0.011;
+        });
+        const badPaid = docs.filter(d => {
+          const paid = Number(d.paid), total = Number(d.total);
+          return !Number.isFinite(paid) || !Number.isFinite(total) || paid < -0.011 || paid > total + 0.011;
+        });
+        add(badMath.length ? "no" : "ok", `สูตรยอดเอกสาร: ${badMath.length ? `พบผิดปกติ ${badMath.length} จาก ${docs.length}` : `ผ่าน ${docs.length} เอกสาร`}`, badMath.slice(0, 5).map(d => d.doc_no || d.id).join(", "));
+        add(badPaid.length ? "no" : "ok", `ยอดชำระ: ${badPaid.length ? `พบผิดปกติ ${badPaid.length} รายการ` : "อยู่ในช่วงยอดสุทธิทุกเอกสาร"}`, badPaid.slice(0, 5).map(d => d.doc_no || d.id).join(", "));
+        if (docs.length === 5000) add("warn", "ขอบเขตตรวจเอกสาร", "ตรวจเฉพาะ 5,000 เอกสารล่าสุด; ใช้รายงานฐานข้อมูลแบบเต็มสำหรับการตรวจสอบย้อนหลังทั้งหมด");
+      }
+
+      const { data: mismatches, error: stockError } = await POSApi.from("stock_check").select("code,stock,ledger").limit(100);
+      if (stockError) add("no", "stock_check", stockError.message);
+      else add(mismatches.length ? "no" : "ok", mismatches.length ? `พบสต็อกไม่ตรงสมุดบัญชี ${mismatches.length} รายการ` : "สต็อกตรงกับสมุดบัญชีในผลตรวจ", mismatches.slice(0, 5).map(x => `${x.code}: ${x.stock} / ${x.ledger}`).join(" · "));
       const state = getState();
       add(state.sellableCount ? "ok" : "no", `สินค้าที่ขายได้ (มีหน่วยขาย): ${state.sellableCount} จาก ${state.skuCount}`);
+      add("ok", "โหมดตรวจสุขภาพ", "ตรวจแบบอ่านอย่างเดียว ไม่มีการสร้างบิล ปรับสต็อก หรือแก้ไขข้อมูลการเงิน");
     }
 
     async function testDocumentFlow() {
-      const list = $("#ul"), button = $("#tst"), permissions = getPermissions();
+      const list = $("#ul");
       list.innerHTML = "";
-      const add = (kind, title, detail) => list.insertAdjacentHTML("beforeend", resultRow(kind, title, detail));
-      if (!permissions.canVoid) return add("no", "ต้องใช้บัญชีเจ้าของ/ผู้จัดการ หรือผู้มีสิทธิ์กลับรายการก่อนทดสอบ");
-      button.disabled = true;
-      try {
-        const sku = getState().skus.find(item => item.stock >= 1);
-        if (!sku) return add("no", "ไม่มีสินค้าที่มีสต็อกให้ทดสอบ");
-        const unit = sku.units.find(item => item.r === 1) || sku.units[0];
-        const clientId = "test-" + uid();
-        const lines = [{ sku_id: sku.id, unit_id: unit.id, qty: 1 }];
-        const readStock = async () => {
-          const result = await POSApi.from("skus").select("stock").eq("id", sku.id).single();
-          if (result.error) throw result.error;
-          return Number(result.data.stock);
-        };
-        const before = await readStock(), started = performance.now();
-        const sale = await POSApi.rpc("post_doc", { p_client_id: clientId, p_type: "SALE", p_lines: lines });
-        if (sale.error) throw sale.error;
-        add("ok", `ขายทดสอบ ${sku.code} 1 ${unit.n} ได้เลขที่ ${sale.data.doc_no} ใน ${Math.round(performance.now() - started)} ms`);
-        const afterSale = await readStock();
-        add(afterSale === r2(before - unit.r) ? "ok" : "no", `สต็อกหลังขาย (${nf(before)} → ${nf(afterSale)})`);
-        const duplicate = await POSApi.rpc("post_doc", { p_client_id: clientId, p_type: "SALE", p_lines: lines });
-        add(!duplicate.error && duplicate.data && duplicate.data.dup && duplicate.data.id === sale.data.id ? "ok" : "no", "ส่งซ้ำด้วยรหัสเดิม ไม่เกิดบิลซ้ำ", duplicate.error ? duplicate.error.message : "");
-        const reversal = await POSApi.rpc("post_doc", { p_client_id: "void-" + clientId, p_type: "VOID", p_ref_doc: sale.data.id });
-        if (reversal.error) throw new Error(`ขายทดสอบสำเร็จแต่กลับรายการไม่สำเร็จ (บิล ${sale.data.doc_no} ยังอยู่): ${reversal.error.message}`);
-        const afterVoid = await readStock();
-        add(afterVoid === before ? "ok" : "no", `กลับรายการแล้วสต็อกกลับเท่าเดิม (${nf(afterVoid)})`);
-        await load();
-      } catch (error) {
-        add("no", "ทดสอบไม่สำเร็จ", error.message || JSON.stringify(error));
-      } finally {
-        button.disabled = false;
-      }
+      list.insertAdjacentHTML("beforeend", resultRow("ok", "ปิดการทดสอบสร้างบิลจริง", "เพื่อป้องกันเอกสารทดสอบปะปนกับยอดขายและรายงาน ระบบรุ่นนี้ใช้การตรวจแบบอ่านอย่างเดียวเท่านั้น"));
+      await checkDatabase();
     }
 
     function init() {

@@ -46,7 +46,7 @@ test('release metadata and service worker cache are aligned', () => {
   assert.equal(manifest.icons.length, 2);
   for (const icon of manifest.icons) assert.equal(fs.existsSync(icon.src.replace(/^\.\//, '')), true);
   const sw = fs.readFileSync('sw.js', 'utf8');
-  assert.match(sw, /smart-pos-shell-v1\.6\.3/);
+  assert.match(sw, /smart-pos-shell-v1\.6\.5/);
   assert.match(sw, /assets\/icons\/icon-192\.png/);
 });
 
@@ -57,4 +57,16 @@ test('database SQL contains guards for return source, payment range and settleme
   assert.match(sql, /pg_advisory_xact_lock\(hashtextextended\(p_batch, 0\)\)/);
   assert.match(sql, /from parties where id = p_party for update/);
   assert.match(sql, /delete_pin_state' for update/);
+});
+
+test('system health check is read-only and does not post or void test documents', () => {
+  const source = fs.readFileSync('src/features/system/system.js', 'utf8');
+  assert.match(source, /ตรวจแบบอ่านอย่างเดียว/);
+  assert.doesNotMatch(source, /POSApi\.rpc\("post_doc"/);
+  assert.doesNotMatch(source, /POSApi\.rpc\("void_doc"/);
+});
+
+test('sound module is optional and does not require external audio files', () => {
+  const ctx = loadScript('src/features/system/sound.js', { window: {} });
+  assert.equal(typeof ctx.window.POSSound.create, 'function');
 });
