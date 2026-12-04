@@ -9,7 +9,6 @@ const { $, r2, nf, fmt, esc, uid, ls, clearLocal, isUrl, imgBase, th } = POSRunt
 const ShopContext = POSShopContext.create({ POSApi });
 // sync-queue.js exports a factory only; app code needs the instance bound to this database's local storage.
 const POSSyncQueue = window.POSSyncQueue.create(ls);
-const Sound = window.POSSound.create({ $, storage: ls });
 const POSOfflineCatalog = window.POSOfflineCatalog.create({ namespace: NS });
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.k); toast.k = setTimeout(() => t.style.display = "none", 3800); };
 const banner = (h, c) => {
@@ -197,25 +196,18 @@ async function refreshSharedData(reason = "focus", force = false) {
 }
 
 // ===== หน้าขาย =====
-let hits = [], GV = false, GROUPS = [], HG = [], GX = new Set(), QTY = 1, QW = [], sel = 0, lim = Number(ls.get("saleLimit", 60)) || 60, cart = [], method = "CASH", last = ls.get("last", null), busy = false, tab = "sale", saleSearchTimer = null;
+let hits = [], GV = false, GROUPS = [], HG = [], GX = new Set(), QTY = 1, QW = [], sel = 0, lim = 60, cart = [], method = "CASH", last = ls.get("last", null), busy = false, tab = "sale", saleSearchTimer = null;
 const custId = () => PL.get($("#cust").value.trim()) || null;
 function sSearch() {
   const q = POSProductSearch.parseQuery($("#q").value); QTY = q.qty; QW = q.words;
-  const sc = $("#scat").value, stockMode = $("#sale-stock")?.value || "all", sortMode = $("#sale-sort")?.value || "relevance";
-  const pool = (!sc ? SK : SK.filter(s => sc === "__none__" ? !(PC.get(s.g) || { size: 0 }).size : (PC.get(s.g) || new Set()).has(sc)))
-    .filter(s => stockMode === "available" ? s.stock > 0 : stockMode === "low" ? s.stock > 0 && s.min > 0 && s.stock <= s.min : stockMode === "out" ? s.stock <= 0 : true);
-  let ranked = q.words.length ? POSProductSearch.search(pool, q.words) : [...pool];
-  if (sortMode === "name") ranked.sort((a,b) => POSProductSearch.compare(a,b));
-  else if (sortMode === "price-asc") ranked.sort((a,b) => (a.units[0]?.p || 0) - (b.units[0]?.p || 0));
-  else if (sortMode === "price-desc") ranked.sort((a,b) => (b.units[0]?.p || 0) - (a.units[0]?.p || 0));
-  else if (sortMode === "stock-desc") ranked.sort((a,b) => b.stock - a.stock);
-  lim = Number($("#sale-limit")?.value || ls.get("saleLimit", 60)) || 60;
+  const sc = $("#scat").value, pool = !sc ? SK : SK.filter(s => sc === "__none__" ? !(PC.get(s.g) || { size: 0 }).size : (PC.get(s.g) || new Set()).has(sc));
+  const ranked = q.words.length ? POSProductSearch.search(pool, q.words) : pool;
   if (GV) {   // grouped cards: keyboard order = visual order; start on the best-ranked size so Enter adds it
     GROUPS = POSProductSearch.groupHits(ranked); GX = new Set(); HG = [];
     hits = GROUPS.flatMap(g => g.items); GROUPS.forEach((g, gi) => g.items.forEach(() => HG.push(gi)));
-    sel = Math.max(0, hits.indexOf(ranked[0]));
-  } else { hits = ranked; sel = 0; }
-  $("#cnt").textContent = (q.words.length ? `พบ ${hits.length}/${pool.length}` : `ทั้งหมด ${hits.length} รายการ`) + (QTY !== 1 ? ` · จำนวน ×${nf(QTY)}` : "");
+    sel = Math.max(0, hits.indexOf(ranked[0])); lim = 40;
+  } else { hits = ranked; sel = 0; lim = 60; }
+  $("#cnt").textContent = (q.words.length ? `พบ ${hits.length}/${pool.length}` : `ทั้งหมด ${pool.length}`) + (QTY !== 1 ? ` · จำนวน ×${nf(QTY)}` : "");
   renderQuick(!q.words.length); sRes();
 }
 const CHIP_MAX = 24;
@@ -266,6 +258,49 @@ function add(s, u, qty) {
 }
 const sub = () => POSSalesCore.subtotal(cart), disc = () => POSSalesCore.discount($("#disc").value);
 const total = () => POSSalesCore.total(cart, disc(), VAT);
+function parkedBills() { const value = ls.get("parkedBills", []); return Array.isArray(value) ? value : []; }
+function renderParkedBills() {
+  const bills = parkedBills(), host = $("#parked-list");
+  $("#park-count").textContent = `พักไว้ ${bills.length} บิล`;
+  if (!host) return;
+  host.innerHTML = bills.length ? `<div class="parked-title">บิลที่พักไว้</div>` + bills.map(b => `<div class="parked-item" data-park-id="${esc(b.id)}"><div class="parked-info"><b>${esc(b.name || "บิลพัก")}</b><small>${nf((b.lines || []).length)} รายการ · ${fmt(Number(b.total) || 0)} · ${esc(b.savedAt || "")}</small></div><button type="button" data-resume="${esc(b.id)}" class="pri">เรียกคืน</button><button type="button" data-delete-park="${esc(b.id)}" aria-label="ลบบิลพัก">×</button></div>`).join("") : '<div class="parked-empty">ยังไม่มีบิลที่พักไว้</div>';
+}
+function setCartPanel(open) {
+  const panel = $("#sale-cart"), fab = $("#cart-fab");
+  if (!panel || !fab) return;
+  panel.classList.toggle("cart-hidden", !open);
+  fab.classList.toggle("on", open);
+  fab.setAttribute("aria-expanded", String(open));
+  if (open) { const area = $("#cart").closest(".cart-lines"); if (area) area.scrollTop = area.scrollHeight; }
+}
+function saveParkedBill() {
+  if (!cart.length) { toast("ไม่มีสินค้าในบิลให้พัก"); return false; }
+  const bills = parkedBills();
+  if (bills.length >= 30) { toast("พักบิลครบ 30 ใบแล้ว กรุณาเรียกคืนหรือลบบิลเก่าก่อน"); return false; }
+  const name = `บิล ${new Date().toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" })}`;
+  bills.unshift({ id: uid(), name, savedAt: new Date().toLocaleString("th-TH"), lines: cart.map(l => ({ s: l.s, u: l.u, q: l.q })), method, recv: $("#recv").value, disc: $("#disc").value, cust: $("#cust").value, total: total() });
+  ls.set("parkedBills", bills); cart = []; ["recv", "disc", "cust"].forEach(id => $("#" + id).value = "");
+  method = "CASH"; document.querySelectorAll("#methods .m").forEach(x => x.classList.toggle("on", x.dataset.m === method));
+  renderParkedBills(); cRender(); sSearch(); toast("พักบิลเรียบร้อยแล้ว"); return true;
+}
+function resumeParkedBill(id) {
+  const bills = parkedBills(), parked = bills.find(b => b.id === id); if (!parked) return;
+  const restored = (parked.lines || []).map(line => {
+    const current = SKM.get(line.s?.id);
+    const product = current || line.s;
+    const unit = product?.units?.find(u => u.id && u.id === line.u?.id) || product?.units?.find(u => u.n === line.u?.n) || line.u;
+    return product && unit ? { s: product, u: unit, q: Math.max(.01, Number(line.q) || 1) } : null;
+  });
+  if (!restored.length || restored.some(line => !line)) { toast("เรียกคืนไม่ได้: ข้อมูลสินค้าบางรายการไม่ครบ บิลพักยังถูกเก็บไว้"); return; }
+  if (cart.length && !confirm("ตะกร้าปัจจุบันยังมีสินค้า ต้องการพักบิลปัจจุบันแล้วเรียกคืนบิลที่เลือกหรือไม่?")) return;
+  if (cart.length && !saveParkedBill()) return;
+  const remaining = parkedBills().filter(b => b.id !== id);
+  cart = restored;
+  ls.set("parkedBills", remaining); method = parked.method || "CASH";
+  $("#recv").value = parked.recv || ""; $("#disc").value = parked.disc || ""; $("#cust").value = parked.cust || "";
+  document.querySelectorAll("#methods .m").forEach(x => x.classList.toggle("on", x.dataset.m === method));
+  renderParkedBills(); cRender(); sSearch(); setCartPanel(true); toast("เรียกคืนบิลแล้ว กรุณาตรวจสอบจำนวนและสต็อกก่อนชำระ");
+}
 function cRender() {
   $("#cart").innerHTML = cart.length ? cart.map((l, i) => {
     const over = l.q * l.u.r > l.s.stock;
@@ -274,7 +309,10 @@ function cRender() {
     <td class="cart-unit"><select data-a="unit" data-i="${i}" aria-label="หน่วย ${esc(l.s.name)}">${l.s.units.map((u, j) => `<option value="${j}" ${u === l.u ? "selected" : ""}>${esc(u.n)}</option>`).join("")}</select></td>
     <td class="cart-price r">${fmt(l.q * l.u.p)}</td><td class="cart-remove"><button type="button" class="x" data-a="del" data-i="${i}" aria-label="ลบ ${esc(l.s.name)} ออกจากตะกร้า">×</button></td></tr>`;
   }).join("") : '<tr><td class="empty">ยังไม่มีสินค้าในบิล</td></tr>';
-  $("#total").textContent = fmt(total()); calc();
+  $("#total").textContent = fmt(total());
+  $("#cart-badge").textContent = nf(cart.reduce((n, l) => n + 1, 0));
+  $("#cart-fab-total").textContent = fmt(total());
+  calc(); renderParkedBills();
 }
 function calc() {
   const t = total(), r = parseFloat($("#recv").value) || 0;
@@ -359,7 +397,6 @@ async function flush() {
         if (/JWT|expired|not authenticated|PGRST30\d/i.test(m) || /^PGRST30\d$/.test(error.code || "")) { msg("เซสชันหมดอายุ ออกจากระบบแล้วเข้าใหม่ (บิลยังอยู่ในเครื่อง ไม่หาย)", 1); break; }
         if (!error.code && /fetch|network|Failed/i.test(m)) break;
         POSSyncQueue.reject(d, m);
-        Sound.error();
         msg("เซิร์ฟเวอร์ปฏิเสธบิล: " + m + " (เก็บข้อมูลไว้ให้ส่งซ้ำได้)", 1);
         await load();
         continue;
@@ -367,7 +404,6 @@ async function flush() {
       POSSyncQueue.ack(d.cid);
       ls.set("deviceLastUpload", Date.now());
       committed = true;
-      Sound.success();
       if (last && last.cid === d.cid) { last.no = data.doc_no; ls.set("last", last); }
     }
   } finally {
@@ -409,7 +445,7 @@ $("#q").addEventListener("input", () => {
 $("#q").addEventListener("keydown", e => {
   if (saleSearchTimer) { clearTimeout(saleSearchTimer); saleSearchTimer = null; sSearch(); }
   const reveal = () => {   // make sure the selected size is rendered, then scroll it into view
-    if (GV) { const gi = HG[sel], g = GROUPS[gi]; if (gi >= lim) lim = gi + Number($("#sale-limit").value || 60); if (g && g.items.length > CHIP_MAX) GX.add(g.id); } else if (sel >= lim) lim += Number($("#sale-limit").value || 60);
+    if (GV) { const gi = HG[sel], g = GROUPS[gi]; if (gi >= lim) lim = gi + 20; if (g && g.items.length > CHIP_MAX) GX.add(g.id); } else if (sel >= lim) lim += 60;
     sRes(); const on = $("#res .on"); if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest" });
   };
   if (e.key === "ArrowDown") { sel = Math.min(sel + 1, hits.length - 1); reveal(); e.preventDefault(); }
@@ -423,7 +459,7 @@ $("#res").addEventListener("click", e => {
   const chip = e.target.closest("button[data-s]");
   if (chip) { const item = SKM.get(chip.dataset.s); if (item) add(item, undefined, QTY); return; }
   const expand = e.target.closest("button[data-x]"); if (expand) { GX.add(expand.dataset.x); sRes(); return; }
-  if (e.target.closest("li[data-more]")) { lim += Number($("#sale-limit").value || 60); sRes(); return; }
+  if (e.target.closest("li[data-more]")) { lim += GV ? 40 : 60; sRes(); return; }
   const li = e.target.closest("li[data-i]"); if (li) add(hits[+li.dataset.i], undefined, QTY);
 });
 $("#quick").addEventListener("click", e => { const b = e.target.closest("button[data-q]"); const item = b && SKM.get(b.dataset.q); if (item) add(item); });
@@ -435,6 +471,15 @@ $("#cart").addEventListener("change", e => {
   const l = cart[+e.target.dataset.i]; if (!l) return;
   if (e.target.dataset.a === "unit") l.u = l.s.units[+e.target.value];
   if (e.target.dataset.a === "set") l.q = Math.max(.01, parseFloat(e.target.value) || 1); cRender();
+});
+$("#cart-fab").addEventListener("click", () => setCartPanel($("#sale-cart").classList.contains("cart-hidden")));
+$("#cart-hide").addEventListener("click", () => setCartPanel(false));
+$("#park-bill").addEventListener("click", saveParkedBill);
+$("#parked-list").addEventListener("click", e => {
+  const resume = e.target.closest("[data-resume]");
+  if (resume) { resumeParkedBill(resume.dataset.resume); return; }
+  const del = e.target.closest("[data-delete-park]");
+  if (del && confirm("ลบบิลที่พักไว้นี้หรือไม่?")) { ls.set("parkedBills", parkedBills().filter(b => b.id !== del.dataset.deletePark)); renderParkedBills(); toast("ลบบิลพักแล้ว"); }
 });
 $("#methods").addEventListener("click", e => {
   const b = e.target.closest(".m"); if (!b) return; method = b.dataset.m;
@@ -452,9 +497,6 @@ const setView = v => {
   sSearch();
 };
 $("#scat").onchange = () => { if (saleSearchTimer) { clearTimeout(saleSearchTimer); saleSearchTimer = null; } ls.set("scat", $("#scat").value); sSearch(); };
-["sale-stock", "sale-sort"].forEach(id => $("#" + id).addEventListener("change", sSearch));
-$("#sale-limit").value = String(lim);
-$("#sale-limit").addEventListener("change", () => { lim = Number($("#sale-limit").value) || 60; ls.set("saleLimit", lim); sRes(); });
 $("#vk").onclick = () => setView("group"); $("#vg").onclick = () => setView("grid"); $("#vl").onclick = () => setView("list");
 
 // ===== หน้าสินค้า =====
@@ -476,6 +518,9 @@ function pApply() {
   const ca = $("#pclearall"); if (ca) ca.style.display = isOwner() && S.length ? "" : "none";
   const pinCard = $("#pin-card"); if (pinCard) pinCard.style.display = isOwner() ? "" : "none";
   rows = POSInventoryCore.filterSkus({ skus: S, words: w, group: g, category: c, imageMode: m, productCategories: PC, stockMode: st });
+  const activeMode = $("#pactive")?.value || "";
+  if (activeMode === "active") rows = rows.filter(x => x.active !== false);
+  if (activeMode === "inactive") rows = rows.filter(x => x.active === false);
   if (w.length && m !== "dup") rows = POSProductSearch.rank(rows, w);   // best match first while searching
   if (psort.key && (!w.length || psortExplicit)) rows = rows.slice().sort((a, b) => psort.dir * PSORT[psort.key](a, b));
   $("#vp").scrollTop = 0; pPaint();
@@ -913,7 +958,7 @@ $("#win").addEventListener("click", e => {
 });
 $("#all").addEventListener("change", e => { e.target.checked ? rows.forEach(s => psel.add(s.id)) : psel.clear(); pPaint(); });
 let tm; ["pq", "pg"].forEach(i => $("#" + i).addEventListener("input", () => { clearTimeout(tm); tm = setTimeout(pApply, 150); }));
-["pcat", "pim", "pst"].forEach(i => $("#" + i).addEventListener("change", pApply));
+["pcat", "pim", "pst", "pactive"].forEach(i => { const el = $("#" + i); if (el) el.addEventListener("change", pApply); });
 document.querySelectorAll(".hd [data-sort]").forEach(h => {
   h.dataset.l = h.textContent; h.style.cursor = "pointer"; h.setAttribute("role", "button"); h.title = "กดเพื่อเรียงลำดับ";
   if (h.dataset.sort === psort.key) h.textContent = h.dataset.l + " ▲";
@@ -1322,11 +1367,10 @@ System.init();
 Categories.init();
 const SettingsAudit = POSSettingsAudit.create({
   $,
-  getMeta: () => ({ appVersion: APP_VER, dbMajor: DB_MAJOR, dbVersion: DBV, dbCompatible: window.POS_VERSION.isDatabaseCompatible(DBV), dbRequired: window.POS_VERSION.dbPatch, shopName: SHOP.name || "ยังไม่ตั้งชื่อร้าน", vatRate: VAT }),
+  getMeta: () => ({ appVersion: APP_VER, dbMajor: DB_MAJOR, dbVersion: DBV, shopName: SHOP.name || "ยังไม่ตั้งชื่อร้าน", vatRate: VAT }),
   getConfig: () => ({ url: POSClientInstance.url, key: POSClientInstance.key })
 });
 SettingsAudit.init();
-Sound.init();
 const ShopSettings = POSShopSettings.create({
   $, POSApi, toast,
   getUser: () => ME, getShop: () => SHOP, getVatRate: () => VAT,
@@ -1384,12 +1428,8 @@ async function start(user) {
   if (c) { build(c); refresh(); }
   // Ask the browser to retain the offline catalog where persistent storage is supported.
   POSOfflineCatalog.requestPersistence().catch(() => false);
-  if (!window.POS_VERSION.isDatabaseCompatible(DBV)) {
-    banner(`ฐานข้อมูลไม่รองรับแอปเวอร์ชันนี้ (ต้องการอย่างน้อย ${esc(window.POS_VERSION.dbPatch)} และ Major ${DB_MAJOR}; พบ: ${esc(DBV || "ไม่มี")}) — สำรองข้อมูลก่อน แล้วรัน PATCH-1.6.3.sql`, "e");
-    // Prevent transactions against an older schema whose RPC contracts may differ.
-    $("#app").querySelectorAll("button, input, select, textarea").forEach(el => { el.disabled = true; });
-    return;
-  } else if (!ME) banner('บัญชีนี้ยังไม่มีสิทธิ์ใช้งาน <button id="claim">ตั้งฉันเป็นเจ้าของคนแรก</button> (ใช้ได้ตอนยังไม่มีผู้ใช้ในระบบเท่านั้น)');
+  if (!DBV || String(DBV).split(".")[0] !== DB_MAJOR) banner(`ฐานข้อมูลไม่ใช่เวอร์ชัน ${DB_MAJOR}.x (พบ: ${esc(DBV || "ไม่มี")}) — รัน schema.sql ในโปรเจกต์ที่ว่างก่อน`, "e");
+  else if (!ME) banner('บัญชีนี้ยังไม่มีสิทธิ์ใช้งาน <button id="claim">ตั้งฉันเป็นเจ้าของคนแรก</button> (ใช้ได้ตอนยังไม่มีผู้ใช้ในระบบเท่านั้น)');
   const cb = $("#claim"); if (cb) cb.onclick = async () => { const r = await POSApi.rpc("claim_first_owner", { p_name: user.email }); if (r.error) toast(r.error.message); else location.reload(); };
   info(); ShopSettings.render(); loadShift();
   const ok = await load();
