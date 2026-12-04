@@ -114,21 +114,13 @@ function build(c) {
   PC = new Map(); c.pc.forEach(r => { if (!PC.has(r.product_id)) PC.set(r.product_id, new Set()); PC.get(r.product_id).add(r.category_id); });
   const U = new Map(); c.u.forEach(r => { if (!U.has(r.sku_id)) U.set(r.sku_id, []); U.get(r.sku_id).push({ id: r.id, n: r.name, r: +r.ratio, p: +r.price, bc: r.barcode }); });
   BC = new Map();
-  const nameCount = new Map();
   S = c.s.map(r => {
     const g = G.get(r.product_id) || {}, us = (U.get(r.id) || []).sort((a, b) => (a.r !== 1) - (b.r !== 1) || b.r - a.r);
     const s = { id: r.id, g: r.product_id, seq: r.seq, code: r.code, v: r.variant || "", bc: r.barcode || "", unit: r.base_unit, cost: +r.cost,
       stock: +r.stock, min: +r.min_stock, active: r.active !== false, name: g.name || "", gcode: g.code || "", img: g.image_url || "", imgKey: imgBase(g.image_url), units: us };
     Object.assign(s, POSProductSearch.haystack(s));   // s.t / s.tc / s.ix: search text, no-space text, ranking fields
-    s.isImp = /^สินค้า\s*imp\d+/i.test(s.name) || /^imp\d+/i.test(s.code);
-    const nk = (s.name + "|" + s.v).trim().toLowerCase();
-    if (s.active) nameCount.set(nk, (nameCount.get(nk) || 0) + 1);   // archived items must not make an active item look duplicated
     if (us.length && s.active) { if (s.bc) BC.set(s.bc, { s, u: us[0] }); us.forEach(u => { if (u.bc) BC.set(u.bc, { s, u }); }); }
     return s;
-  });
-  S.forEach(s => {
-    const nk = (s.name + "|" + s.v).trim().toLowerCase();
-    s.isDup = s.active && (nameCount.get(nk) || 0) > 1;
   });
   SK = S.filter(s => s.units.length && s.active);
   SKM = new Map(SK.map(s => [s.id, s]));
@@ -509,12 +501,6 @@ const PSORT = {
 };
 function pApply() {
   const w = POSProductSearch.words($("#pq").value), g = $("#pg").value.trim().toLowerCase(), c = $("#pcat").value, m = $("#pim").value, st = $("#pst").value; PW = w;
-  const impCount = S.filter(s => s.isImp).length;
-  const cb = $("#pclean");
-  if (cb) {
-    cb.style.display = impCount > 0 ? "" : "none";
-    cb.textContent = `ล้างสินค้าซ้ำ (${impCount})`;
-  }
   const ca = $("#pclearall"); if (ca) ca.style.display = isOwner() && S.length ? "" : "none";
   const pinCard = $("#pin-card"); if (pinCard) pinCard.style.display = isOwner() ? "" : "none";
   rows = POSInventoryCore.filterSkus({ skus: S, words: w, group: g, category: c, imageMode: m, productCategories: PC, stockMode: st });
@@ -528,10 +514,10 @@ function pApply() {
 function pPaint() {
   const v = $("#vp"), a = Math.max(0, Math.floor(v.scrollTop / RH) - 6), b = Math.min(rows.length, Math.ceil((v.scrollTop + v.clientHeight) / RH) + 6);
   $("#sp").style.height = rows.length * RH + "px"; $("#win").style.transform = `translateY(${a * RH}px)`;
-  $("#win").innerHTML = rows.slice(a, b).map(s => `<div class="rw ${psel.has(s.id) ? "s" : ""}" data-id="${s.id}"><input type="checkbox" data-k="${s.id}" ${psel.has(s.id) ? "checked" : ""} aria-label="เลือก ${esc(s.code)}"><span>${rowThumb(s)}</span><span>${POSProductSearch.highlight(s.code, PW, esc)}</span><span>${POSProductSearch.highlight(s.name, PW, esc)}${s.active === false ? ' <span class="tag low">ปิดใช้งาน</span>' : ""}${s.isDup ? ' <span class="tag low">ชื่อซ้ำ</span>' : ""}${auditTags(s)}${s.auditFix ? `<span class="low" title="${esc(s.audit.filter(t => POSProductAudit.TYPES[t].level !== "info").map(t => POSProductAudit.TYPES[t].label).join(", "))}"> ⚠</span>` : ""}</span><span>${POSProductSearch.highlight(s.v, PW, esc)}</span><span class="r">${fmt(s.units[0]?.p || 0)}</span><span class="r ${s.stock < 0 || (s.min > 0 && s.stock <= s.min) ? "low" : ""}">${nf(s.stock)}</span></div>`).join("");
+  $("#win").innerHTML = rows.slice(a, b).map(s => `<div class="rw ${psel.has(s.id) ? "s" : ""}" data-id="${s.id}"><input type="checkbox" data-k="${s.id}" ${psel.has(s.id) ? "checked" : ""} aria-label="เลือก ${esc(s.code)}"><span>${rowThumb(s)}</span><span>${POSProductSearch.highlight(s.code, PW, esc)}</span><span>${POSProductSearch.highlight(s.name, PW, esc)}${s.active === false ? ' <span class="tag low">ปิดใช้งาน</span>' : ""}${auditTags(s)}${s.auditFix ? `<span class="low" title="${esc(s.audit.filter(t => POSProductAudit.TYPES[t].level !== "info").map(t => POSProductAudit.TYPES[t].label).join(", "))}"> ⚠</span>` : ""}</span><span>${POSProductSearch.highlight(s.v, PW, esc)}</span><span class="r">${fmt(s.units[0]?.p || 0)}</span><span class="r ${s.stock < 0 || (s.min > 0 && s.stock <= s.min) ? "low" : ""}">${nf(s.stock)}</span></div>`).join("");
   $("#pcnt").textContent = `แสดง ${nf(rows.length)} จาก ${nf(S.length)} รายการ · ${nf(G.size)} กลุ่ม`;
   $("#sel").classList.toggle("on", psel.size > 0); $("#sn").textContent = `เลือก ${psel.size} รายการ`;
-  ["padd", "pimp", "pclean", "gadd", "gnew", "grem", "gdel", "gactive", "bgrid", "bset", "bunit", "bvar"].forEach(i => { if ($("#" + i)) $("#" + i).disabled = !canEdit; });
+  ["padd", "pimp", "gadd", "gnew", "grem", "gdel", "gactive", "bgrid", "bset", "bunit", "bvar"].forEach(i => { if ($("#" + i)) $("#" + i).disabled = !canEdit; });
 }
 async function rpc(fn, args, ok) {
   const { error } = await POSApi.rpc(fn, args); if (error) return toast(error.message);
@@ -547,22 +533,6 @@ async function deleteSkusWithReport(ids, label = "ลบสินค้า") {
   toast(`${label}: ลบได้ ${nf(deleted)} รายการ${skipped.length ? ` · ข้าม ${nf(skipped.length)} รายการ (${preview}${more})` : ""}`);
   return { deleted, skipped };
 }
-$("#pclean").onclick = async () => {
-  const targets = S.filter(s => s.isImp);
-  if (!targets.length) return toast("ไม่พบรายการสินค้า IMP ที่ซ้ำซ้อน");
-  if (!confirm(`พบรายการนำเข้าซ้ำ ("สินค้า IMPxxxx") จำนวน ${targets.length} รายการ\nต้องการลบรายการที่ไม่มีประวัติออกใช่หรือไม่?\nรายการที่มีประวัติจะถูกข้ามและเก็บไว้`)) return;
-  const b = $("#pclean"); b.disabled = true; b.textContent = "กำลังล้างข้อมูล...";
-  try {
-    const { skipped } = await deleteSkusWithReport(targets.map(s => s.id), "ล้างรายการ IMP");
-    await load();
-    if (skipped.length && isOwner()) await forceDeleteWithPin(skipped.map(x => x.id), `รายการ IMP ${nf(skipped.length)} รายการติดประวัติ จึงยังไม่ถูกลบ`);
-  } catch (e) {
-    toast("ลบไม่สำเร็จ: " + (e.message || e));
-  } finally {
-    b.disabled = false;
-    b.textContent = "ล้างสินค้าซ้ำ";
-  }
-};
 // ===== ตรวจสอบข้อมูลสินค้า =====
 function isOwner() { return !!ME && String(ME.role || "").toUpperCase() === "OWNER"; }
 function auditTags(s) {
@@ -587,7 +557,6 @@ function auditPanel() {
   const box = $("#auditp"), T = POSProductAudit.TYPES, A = AUDIT, lvl = { error: "ต้องแก้", warn: "ควรตรวจ", info: "ข้อมูลเสริม" };
   const rows = POSProductAudit.ORDER.filter(t => A.counts[t]).map(t => {
     const extra = t === "NAME_SPACE" ? `<button data-act="fixspace" ${canEdit ? "" : "disabled"}>แก้อัตโนมัติ</button>`
-      : t === "IMP_JUNK" ? `<button class="bad" data-act="cleanimp" ${canEdit ? "" : "disabled"}>ล้างสินค้าซ้ำ (IMP)</button>`
       : t === "NO_COST" || t === "NO_PRICE" ? `<button data-act="fill" ${canEdit ? "" : "disabled"}>เติมทุน/ราคาอัตโนมัติ</button>`
       : t === "NAME_HAS_VARIANT" ? `<button data-act="regroup" ${canEdit ? "" : "disabled"}>จัดกลุ่มตามชื่อ</button>` : "";
     return `<div style="padding:8px 0;border-top:1px solid var(--line)"><div class="row" style="align-items:center;gap:8px"><span class="tag ${T[t].level === "info" ? "" : "low"}">${lvl[T[t].level]}</span><b style="flex:1">${esc(T[t].label)} · ${nf(A.counts[t])}</b><button data-act="view" data-t="${t}">ดูรายการ</button>${extra}</div><div class="m sm">${esc(T[t].hint)}</div></div>`;
@@ -606,7 +575,7 @@ function auditView(type) {
 function healthPanel() {
   const out = $("#audit-out"), C = AUDIT.counts, T = POSProductAudit.TYPES;
   const step = (n, title, count, desc, act, btn) => `<div class="card" style="padding:10px;margin:8px 0"><div class="row" style="justify-content:space-between;gap:8px;align-items:center"><div><b>${n}. ${title}</b> ${count ? `<span class="tag">${nf(count)} รายการ</span>` : '<span class="ok">✓ ปกติ</span>'}<div class="m sm">${desc}</div></div><button data-act="${act}" ${canEdit ? "" : "disabled"}>${btn}</button></div></div>`;
-  const manual = ["NEG_STOCK", "DUP_BARCODE", "LOSS_PRICE", "BAD_BARCODE", "DUP_NAME", "NO_UNIT", "NO_NAME"].filter(t => C[t])
+  const manual = ["NEG_STOCK", "DUP_BARCODE", "LOSS_PRICE", "BAD_BARCODE", "NO_UNIT", "NO_NAME"].filter(t => C[t])
     .map(t => `<button data-act="view" data-t="${t}">${esc(T[t].label)} (${nf(C[t])})</button>`).join(" ");
   out.innerHTML = `<div class="card" style="padding:10px;margin-top:10px">
     <h3>ตรวจสุขภาพข้อมูลสินค้า</h3>
@@ -811,7 +780,7 @@ $("#auditp").addEventListener("click", e => {
   const ed = e.target.closest("[data-edit]"); if (ed) { edit(ed.dataset.edit); return; }
   const b = e.target.closest("button[data-act]"); if (!b) return;
   ({ view: () => auditView("audit:" + b.dataset.t), viewfix: () => auditView("audit:fix"), ledger: auditLedger,
-    fixspace: auditFixSpaces, regroup: regroupPanel, health: healthPanel, fill: fillPanel, alpha: alphaPanel, csv: auditCsv, cleanimp: () => $("#pclean").click(), close: () => { $("#auditp").style.display = "none"; } })[b.dataset.act]?.();
+    fixspace: auditFixSpaces, regroup: regroupPanel, health: healthPanel, fill: fillPanel, alpha: alphaPanel, csv: auditCsv, close: () => { $("#auditp").style.display = "none"; } })[b.dataset.act]?.();
 });
 
 // ===== PIN ลบสินค้ารวมประวัติ (เฉพาะเจ้าของ) =====
@@ -1316,12 +1285,6 @@ $("#wipe").onclick = () => {
 };
 $("#out").onclick = () => forceShowLogin(false);
 
-// ===== Feature module: Shifts =====
-let SH = null;
-const Shift = POSShiftFeature.create({
-  $, POSApi, toast, fmt, getME: () => ME, getShift: () => SH, setShift: value => { SH = value; }
-});
-function loadShift() { return Shift.load(); }
 // ===== ตัวแก้รายการสินค้า =====
 // Shared shop, party and tax state used by the application bootstrap.
 let PN = new Map(), SHOP = {}, VAT = 0, SUPS = [];
@@ -1336,13 +1299,13 @@ const Receiving = POSReceivingFeature.create({
 });
 const Finance = POSFinanceFeature.create({
   $, POSApi, toast, fmt, esc, r2, uid, load,
-  hasOpenShift: () => !!SH, loadShift, receivingInit: () => { if (Receiving.isInitialized()) Receiving.init(); }
+  receivingInit: () => { if (Receiving.isInitialized()) Receiving.init(); }
 });
 const Reports = POSReportsFeature.create({ $, POSApi, toast, fmt, nf, esc, r2, dstr });
 const Bills = POSBillsFeature.create({
   $, POSApi, toast, fmt, nf, esc, r2, uid, dstr, receipt, load,
-  getState: () => ({ S, PN }), getVAT: () => VAT, getShift: () => SH,
-  loadShift, canVoid, getME: () => ME
+  getState: () => ({ S, PN }), getVAT: () => VAT,
+  canVoid, getME: () => ME
 });
 function rcvInit() { return Receiving.init(); }
 function finLoad() { return Finance.load(); }
@@ -1431,7 +1394,7 @@ async function start(user) {
   if (!DBV || String(DBV).split(".")[0] !== DB_MAJOR) banner(`ฐานข้อมูลไม่ใช่เวอร์ชัน ${DB_MAJOR}.x (พบ: ${esc(DBV || "ไม่มี")}) — รัน schema.sql ในโปรเจกต์ที่ว่างก่อน`, "e");
   else if (!ME) banner('บัญชีนี้ยังไม่มีสิทธิ์ใช้งาน <button id="claim">ตั้งฉันเป็นเจ้าของคนแรก</button> (ใช้ได้ตอนยังไม่มีผู้ใช้ในระบบเท่านั้น)');
   const cb = $("#claim"); if (cb) cb.onclick = async () => { const r = await POSApi.rpc("claim_first_owner", { p_name: user.email }); if (r.error) toast(r.error.message); else location.reload(); };
-  info(); ShopSettings.render(); loadShift();
+  info(); ShopSettings.render();
   const ok = await load();
   if (!ok && !c) banner("โหลดสินค้าไม่ได้: " + esc(load.err || "ตรวจอินเทอร์เน็ตและสิทธิ์ผู้ใช้"), "e");
   else if (!ok) banner("ออฟไลน์ ใช้ข้อมูลสินค้าที่บันทึกไว้ในเครื่อง");
@@ -1509,7 +1472,7 @@ if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
 
 POSAuth.onStateChange(event => {
   if (event === "SIGNED_OUT") {
-    ShopContext.reset(); ME = null; SHOP = {}; VAT = 0; DBV = null; SH = null; if (deviceHeartbeatTimer) { clearInterval(deviceHeartbeatTimer); deviceHeartbeatTimer = null; }
+    ShopContext.reset(); ME = null; SHOP = {}; VAT = 0; DBV = null; if (deviceHeartbeatTimer) { clearInterval(deviceHeartbeatTimer); deviceHeartbeatTimer = null; }
     $("#app").style.display = "none";
     $("#lg").style.display = "block";
     $("#lerr").textContent = "เซสชันสิ้นสุดแล้ว กรุณาเข้าสู่ระบบใหม่";

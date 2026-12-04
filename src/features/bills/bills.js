@@ -1,7 +1,7 @@
 (function (global) {
   "use strict";
   function create(deps) {
-    const { $, POSApi, toast, fmt, nf, esc, r2, uid, dstr, receipt, load: loadApp, getState, getVAT, getShift, loadShift, canVoid } = deps;
+    const { $, POSApi, toast, fmt, nf, esc, r2, uid, dstr, receipt, load: loadApp, getState, getVAT, canVoid } = deps;
     const TYPE = { SALE: "ขาย", RECEIVE: "รับสินค้า", RETURN: "คืนสินค้า", VOID: "กลับรายการ", OPENING: "ยอดยกมา" };
     const PM = { CASH: "เงินสด", TRANSFER: "โอน", CREDIT: "ขายเชื่อ" };
     let rows = [], returnClientId = null;
@@ -44,7 +44,7 @@
       if (!confirm(`กลับรายการ ${bill.doc_no} ทั้งใบ? สต็อกและยอดเงินจะถูกปรับคืน`)) return;
       const { data, error } = await POSApi.rpc("post_doc", { p_client_id: "void-" + bill.id, p_type: "VOID", p_ref_doc: bill.id });
       if (error) return toast(error.message);
-      $("#dr").classList.remove("on"); toast(`กลับรายการแล้ว (${data.doc_no})`); await load(); await loadApp(); if (getShift()) loadShift();
+      $("#dr").classList.remove("on"); toast(`กลับรายการแล้ว (${data.doc_no})`); await load(); await loadApp();
     }
     async function returnForm(bill, items) {
       const { data: returnedDocs, error: returnedError } = await POSApi.from("docs").select("id").eq("ref_doc", bill.id).eq("doc_type", "RETURN").eq("voided", false);
@@ -84,7 +84,7 @@
         const button = $("#rt-ok"); button.disabled = true;
         const { data, error } = await POSApi.rpc("post_doc", { p_client_id: returnClientId, p_type: "RETURN", p_party: bill.party_id, p_pay_method: $("#rt-m").value, p_paid: refund >= total - .005 ? null : refund, p_ref_doc: bill.id, p_lines: lines });
         if (error) { button.disabled = false; return toast(error.message); }
-        $("#dr").classList.remove("on"); toast(`บันทึกคืนสินค้า ${data.doc_no} ยอด ${fmt(data.total)} บาท`); await loadApp(); await load(); if (getShift()) loadShift();
+        $("#dr").classList.remove("on"); toast(`บันทึกคืนสินค้า ${data.doc_no} ยอด ${fmt(data.total)} บาท`); await loadApp(); await load();
       };
     }
     return Object.freeze({ init, load, open });
