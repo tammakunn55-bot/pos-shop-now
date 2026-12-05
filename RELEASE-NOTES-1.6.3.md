@@ -41,3 +41,10 @@ For a new installation, use `db/FULL-INSTALL-1.6.3.sql` instead of the patch. Re
 - Improved mobile settings layout and touch target sizing.
 - No database migration is required. Existing VAT, discount, rounding, payment, and stock calculation rules are intentionally unchanged.
 - The financial audit currently checks up to the 5,000 most recent documents through the Data API; it is not a full accounting reconciliation or database backup.
+
+## ตรวจระบบแบบอ่านอย่างเดียว (Audit refresh)
+- ปรับหน้าตรวจระบบใหม่ให้ตรวจสิทธิ์อ่านตารางหลัก 11 ตาราง, schema_version, บัญชี OWNER, product_integrity_check(), สูตรยอด/ยอดชำระของเอกสารล่าสุด และสถานะคิวซิงก์
+- แสดงจำนวนผ่าน/เตือน/ผิดพลาดแยกชัดเจน พร้อมระบุขอบเขต 5,000 เอกสาร ไม่แสดงผลเหมือนตรวจประวัติทั้งหมด
+- ตรวจฐานข้อมูลผ่าน RPC ฝั่งเซิร์ฟเวอร์สำหรับ SKU, หน่วยขาย, บาร์โค้ดซ้ำ และสต็อกเทียบบัญชีเคลื่อนไหว
+- การตรวจยังเป็น read-only ไม่สร้างบิล ไม่ปรับสต็อก และไม่แก้ไขยอดเงิน
+- เพิ่ม automated regression tests และเปลี่ยน Service Worker cache เพื่อให้โหลดไฟล์ตรวจระบบใหม่
