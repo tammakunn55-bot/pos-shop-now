@@ -11,9 +11,9 @@ function loadScript(file, context = {}) {
 test('database compatibility rejects missing, malformed, old and wrong-major versions', () => {
   const ctx = loadScript('src/config/version.js', { window: {} });
   const version = ctx.window.POS_VERSION;
-  assert.equal(version.isDatabaseCompatible('1.2.4'), true);
-  assert.equal(version.isDatabaseCompatible('1.2.5'), true);
-  assert.equal(version.isDatabaseCompatible('1.2.3'), false);
+  assert.equal(version.isDatabaseCompatible('1.3.0'), true);
+  assert.equal(version.isDatabaseCompatible('1.3.1'), true);
+  assert.equal(version.isDatabaseCompatible('1.2.4'), false);
   assert.equal(version.isDatabaseCompatible('1.1.9'), false);
   assert.equal(version.isDatabaseCompatible('2.0.0'), false);
   assert.equal(version.isDatabaseCompatible(null), false);
@@ -46,7 +46,7 @@ test('release metadata and service worker cache are aligned', () => {
   assert.equal(manifest.icons.length, 2);
   for (const icon of manifest.icons) assert.equal(fs.existsSync(icon.src.replace(/^\.\//, '')), true);
   const sw = fs.readFileSync('sw.js', 'utf8');
-  assert.match(sw, /smart-pos-shell-v1\.6\.7-picker1/);
+  assert.match(sw, /smart-pos-shell-v1\.6\.8-noshift/);
   assert.match(sw, /assets\/icons\/icon-192\.png/);
 });
 
@@ -138,4 +138,35 @@ test('shared stock logic: "need" mode = out + low + negative, and every screen u
   assert.match(html, /id="rv-pick"/); assert.match(html, /id="po-pick"/);
   assert.match(html, /product-picker\.js/);
   assert.match(fs.readFileSync('sw.js', 'utf8'), /product-picker\.js/);
+});
+
+test('shift feature is fully removed from the app and the service worker precache', () => {
+  const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e =>
+    e.isDirectory() ? walk(`${dir}/${e.name}`) : [`${dir}/${e.name}`]);
+  const files = [...walk('src'), 'index.html', 'sw.js', 'assets/styles/app.css'];
+  const leftovers = /POSShift|loadShift|getShift|hasOpenShift|shbar|require_shift|shift_id|open_shift|close_shift/;
+  for (const f of files) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), leftovers, f);
+  assert.equal(fs.existsSync('src/features/shifts'), false);
+});
+
+test('every script in index.html and every precached file in sw.js exists on disk', () => {
+  const html = fs.readFileSync('index.html', 'utf8');
+  const sw = fs.readFileSync('sw.js', 'utf8');
+  const scripts = [...html.matchAll(/<script[^>]+src="\.\/([^"]+)"/g)].map(m => m[1]);
+  assert.ok(scripts.length > 10);
+  for (const f of scripts) assert.equal(fs.existsSync(f), true, `missing script ${f}`);
+  for (const f of scripts) assert.ok(sw.includes(`./${f}`), `${f} is not precached by sw.js`);
+  for (const m of sw.matchAll(/"\.\/([^"]+\.(?:js|css|png|html|webmanifest))"/g)) assert.equal(fs.existsSync(m[1]), true, `sw.js lists missing ${m[1]}`);
+});
+
+test('removal patch drops shifts atomically and leaves no function referencing them', () => {
+  const sql = fs.readFileSync('db/PATCH-1.6.8-remove-shifts.sql', 'utf8');
+  assert.match(sql, /^begin;$/m);
+  assert.match(sql, /^commit;$/m);
+  assert.match(sql, /drop table if exists public\.shifts;/);
+  assert.doesNotMatch(sql, /drop table[^;]*cascade/i);
+  assert.match(sql, /drop column if exists shift_id/);
+  assert.match(sql, /'schema_version', '"1\.3\.0"'/);
+  const fnBodies = sql.slice(sql.indexOf('create or replace function post_doc('), sql.indexOf('-- 2. Remove the setting'));
+  assert.doesNotMatch(fnBodies, /shift/i);
 });

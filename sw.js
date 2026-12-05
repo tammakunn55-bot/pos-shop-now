@@ -1,5 +1,5 @@
 "use strict";
-const CACHE_NAME = "smart-pos-shell-v1.6.7-picker1";
+const CACHE_NAME = "smart-pos-shell-v1.6.8-noshift";
 const SHELL = [
   "./",
   "./index.html",
@@ -29,7 +29,6 @@ const SHELL = [
   "./src/features/inventory/inventory-core.js",
   "./src/features/receiving/receiving.js",
   "./src/features/finance/finance.js",
-  "./src/features/shifts/shifts.js",
   "./src/features/reports/reports.js",
   "./src/features/bills/bills.js",
   "./src/features/categories/categories.js",

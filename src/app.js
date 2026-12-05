@@ -1381,12 +1381,6 @@ $("#wipe").onclick = () => {
 };
 $("#out").onclick = () => forceShowLogin(false);
 
-// ===== Feature module: Shifts =====
-let SH = null;
-const Shift = POSShiftFeature.create({
-  $, POSApi, toast, fmt, getME: () => ME, getShift: () => SH, setShift: value => { SH = value; }
-});
-function loadShift() { return Shift.load(); }
 // ===== ตัวแก้รายการสินค้า =====
 // Shared shop, party and tax state used by the application bootstrap.
 let PN = new Map(), SHOP = {}, VAT = 0, SUPS = [];
@@ -1401,13 +1395,13 @@ const Receiving = POSReceivingFeature.create({
 });
 const Finance = POSFinanceFeature.create({
   $, POSApi, toast, fmt, esc, r2, uid, load,
-  hasOpenShift: () => !!SH, loadShift, receivingInit: () => { if (Receiving.isInitialized()) Receiving.init(); }
+  receivingInit: () => { if (Receiving.isInitialized()) Receiving.init(); }
 });
 const Reports = POSReportsFeature.create({ $, POSApi, toast, fmt, nf, esc, r2, dstr });
 const Bills = POSBillsFeature.create({
   $, POSApi, toast, fmt, nf, esc, r2, uid, dstr, receipt, load,
-  getState: () => ({ S, PN }), getVAT: () => VAT, getShift: () => SH,
-  loadShift, canVoid, getME: () => ME
+  getState: () => ({ S, PN }), getVAT: () => VAT,
+  canVoid, getME: () => ME
 });
 function rcvInit() { return Receiving.init(); }
 function finLoad() { return Finance.load(); }
@@ -1495,13 +1489,13 @@ async function start(user) {
   // Ask the browser to retain the offline catalog where persistent storage is supported.
   POSOfflineCatalog.requestPersistence().catch(() => false);
   if (!window.POS_VERSION.isDatabaseCompatible(DBV)) {
-    banner(`ฐานข้อมูลไม่รองรับแอปเวอร์ชันนี้ (ต้องการอย่างน้อย ${esc(window.POS_VERSION.dbPatch)} และ Major ${DB_MAJOR}; พบ: ${esc(DBV || "ไม่มี")}) — สำรองข้อมูลก่อน แล้วรัน PATCH-1.6.3.sql`, "e");
+    banner(`ฐานข้อมูลไม่รองรับแอปเวอร์ชันนี้ (ต้องการอย่างน้อย ${esc(window.POS_VERSION.dbPatch)} และ Major ${DB_MAJOR}; พบ: ${esc(DBV || "ไม่มี")}) — สำรองข้อมูลก่อน แล้วรัน db/PATCH-1.6.8-remove-shifts.sql (ต้องผ่าน PATCH-1.6.3 มาก่อน)`, "e");
     // Prevent transactions against an older schema whose RPC contracts may differ.
     $("#app").querySelectorAll("button, input, select, textarea").forEach(el => { el.disabled = true; });
     return;
   } else if (!ME) banner('บัญชีนี้ยังไม่มีสิทธิ์ใช้งาน <button id="claim">ตั้งฉันเป็นเจ้าของคนแรก</button> (ใช้ได้ตอนยังไม่มีผู้ใช้ในระบบเท่านั้น)');
   const cb = $("#claim"); if (cb) cb.onclick = async () => { const r = await POSApi.rpc("claim_first_owner", { p_name: user.email }); if (r.error) toast(r.error.message); else location.reload(); };
-  info(); ShopSettings.render(); loadShift();
+  info(); ShopSettings.render();
   const ok = await load();
   if (!ok && !c) banner("โหลดสินค้าไม่ได้: " + esc(load.err || "ตรวจอินเทอร์เน็ตและสิทธิ์ผู้ใช้"), "e");
   else if (!ok) banner("ออฟไลน์ ใช้ข้อมูลสินค้าที่บันทึกไว้ในเครื่อง");
@@ -1579,7 +1573,7 @@ if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
 
 POSAuth.onStateChange(event => {
   if (event === "SIGNED_OUT") {
-    ShopContext.reset(); ME = null; SHOP = {}; VAT = 0; DBV = null; SH = null; if (deviceHeartbeatTimer) { clearInterval(deviceHeartbeatTimer); deviceHeartbeatTimer = null; }
+    ShopContext.reset(); ME = null; SHOP = {}; VAT = 0; DBV = null; if (deviceHeartbeatTimer) { clearInterval(deviceHeartbeatTimer); deviceHeartbeatTimer = null; }
     $("#app").style.display = "none";
     $("#lg").style.display = "block";
     $("#lerr").textContent = "เซสชันสิ้นสุดแล้ว กรุณาเข้าสู่ระบบใหม่";

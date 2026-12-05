@@ -1,7 +1,7 @@
 window.POS_VERSION = Object.freeze({
-  app: "1.6.7",
+  app: "1.6.8",
   dbMajor: "1",
-  dbPatch: "1.2.4",
+  dbPatch: "1.3.0",
   isDatabaseCompatible(value) {
     const parse = input => /^\d+\.\d+\.\d+$/.test(String(input || ""))
       ? String(input).split(".").map(Number) : null;
